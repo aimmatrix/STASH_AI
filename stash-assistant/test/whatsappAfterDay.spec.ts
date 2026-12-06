@@ -86,7 +86,7 @@ describe('1. the templates and their buttons', () => {
   });
 
   it('a quick reply is short, takes no variable, never sits beside a URL button, and is UTILITY', () => {
-    expect(QUICK.sort()).toEqual(['stash_booked_payment_due', 'stash_money_in', 'stash_question_waiting', 'stash_weekly_recap', 'stash_weekly_recap_late']);
+    expect(QUICK.sort()).toEqual(['stash_booked_payment_due', 'stash_habits_update', 'stash_money_in', 'stash_question_waiting', 'stash_weekly_recap', 'stash_weekly_recap_late']);
     for (const n of QUICK) {
       const d = defs[n];
       expect(d.quick!.text.length, n).toBeGreaterThan(0);

@@ -12,6 +12,9 @@
 //   "I want to cook at home more"                                         -> proposed as fewer takeaways and ASKED; a yes sets it
 //   "stop telling me about coffee"                                        -> that subject is never brought up again (until they say so)
 //   the bank has not been read lately                                     -> nothing is sent by itself, and an aim is not counted
+//   "2 no-spend days a week"                                              -> days with no card payment, counted each week
+//   Monday's week message                                                 -> one line when a habit usually comes round this week
+//   WhatsApp after 24 hours                                               -> "your update is ready" as a template; their tap gets it
 //
 // Rules only: the ask is read by fixed shapes that cover the whole text, so nothing a person types is an instruction to a model, and
 // "what did I spend on takeaways" is never read here. With the switch unset every function returns null before reading anything.
@@ -24,8 +27,8 @@ import { privateModeOn } from '../lock/privateMode';
 import * as copy from '../copy/noticing';
 import { shopLabel } from '../prices/book';
 import { checkMessage } from '../copy/format';
-import { AIMS_MAX, AIM_BASELINE_DAYS, aimNow, aimsOf, newAim, readAim, shopAimed, sameShop, type Aim, type AimRead } from './aims';
-import { RHYTHM_MIN_HISTORY_DAYS, detectNotices, freshNotices, markTold, noticeAmounts, noticeCounts, noticeSubject, pickNotice, type Notice, type NoticeTopic } from './noticing';
+import { AIMS_MAX, AIM_BASELINE_DAYS, NO_SPEND, aimNow, aimsOf, newAim, newNoSpendAim, readAim, shopAimed, sameShop, type Aim, type AimRead } from './aims';
+import { RHYTHM_MIN_HISTORY_DAYS, detectNotices, freshNotices, habitDueIn, markTold, noticeAmounts, noticeCounts, noticeSubject, pickNotice, type Notice, type NoticeTopic } from './noticing';
 import { wants } from './notifyPrefs';
 import { normaliseText } from './rules';
 
@@ -195,7 +198,8 @@ function openAimAsk(state: UserState, now: Date): NonNullable<UserState['flags']
   const pending = state.flags.noticedAimAsk;
   if (!pending) return undefined;
   const age = now.getTime() - Date.parse(pending.at);
-  return Number.isFinite(age) && age >= 0 && age <= NOTICED_ANSWER_MS && !askedSince(state, pending.at, pending.topic ? copy.PROPOSE_MARK : copy.WHICH_MARK) ? pending : undefined;
+  const mark = pending.topic === NO_SPEND ? copy.NO_SPEND_MARK : pending.topic ? copy.PROPOSE_MARK : copy.WHICH_MARK;
+  return Number.isFinite(age) && age >= 0 && age <= NOTICED_ANSWER_MS && !askedSince(state, pending.at, mark) ? pending : undefined;
 }
 
 /** The aim these words are about, among the ones set. */
@@ -219,6 +223,29 @@ function setAim(state: UserState, o: NoticingTurnInput, subject: { topic: string
   const aim = newAim(o.snap.analysis, subject, mode, o.snap.today, target);
   state.flags.noticedAims = [...aims, aim];
   return { reply: copy.aimSet(said(aim)), namesPayments: aim.usualWeek > 0 || !!aim.shop };
+}
+
+/** No-spend days: set (or changed), or how many a week asked when they did not say. */
+function noSpendTurn(state: UserState, o: NoticingTurnInput, days: number | undefined): NoticingTurnResult {
+  const aims = aimsOf(state);
+  const have = aims.find((x) => x.topic === NO_SPEND);
+  if (days === undefined) {
+    // (One already being counted is just shown; a number is asked for only when there is none.)
+    if (have) return { reply: copy.aimLine(said(have), standing(state, o.snap, have, o.snap.today)), namesPayments: false };
+    if (aims.length >= AIMS_MAX) return { reply: copy.aimsFull(aims.length), namesPayments: false };
+    state.flags.noticedAimAsk = { at: o.now.toISOString() as IsoTime, mode: 'less', topic: NO_SPEND };
+    return { reply: copy.NO_SPEND_ASK, namesPayments: false };
+  }
+  delete state.flags.noticedAimAsk;
+  if (have) {
+    const next: Aim = { ...have, target: { times: days } };
+    state.flags.noticedAims = aims.map((x) => (x === have ? next : x));
+    return { reply: copy.aimChanged(said(next), standing(state, o.snap, next, o.snap.today)), namesPayments: false };
+  }
+  if (aims.length >= AIMS_MAX) return { reply: copy.aimsFull(aims.length), namesPayments: false };
+  const aim = newNoSpendAim(o.snap.analysis, days, o.snap.today);
+  state.flags.noticedAims = [...aims, aim];
+  return { reply: copy.aimSet(said(aim)), namesPayments: false };
 }
 
 /** A subject they do or do not want to hear about. Null when the words name nothing Stash knows. */
@@ -265,6 +292,18 @@ function aimTurn(state: UserState, raw: string, o: NoticingTurnInput): NoticingT
     }
     case 'mute':
       return muteTurn(state, read, o);
+    case 'no_spend':
+      return noSpendTurn(state, o, read.days);
+    case 'no_spend_progress': {
+      const a = aims.find((x) => x.topic === NO_SPEND);
+      return a ? { reply: line(a), namesPayments: false } : null;
+    }
+    case 'no_spend_drop': {
+      const a = aims.find((x) => x.topic === NO_SPEND);
+      if (!a) return null;
+      state.flags.noticedAims = aims.filter((x) => x !== a);
+      return { reply: copy.aimDropped(said(a)), namesPayments: false };
+    }
     case 'which':
       state.flags.noticedAimAsk = { at: o.now.toISOString() as IsoTime, mode: read.mode };
       { const seen = seenTopics(state, o.snap); return { reply: copy.aimWhich(seen), namesPayments: seen.length > 0 }; }
@@ -312,7 +351,7 @@ export function noticingTurn(state: UserState, raw: string, o: NoticingTurnInput
   }
   // "Shall I keep count of that?" (a habit they want to start): a yes sets it, a no leaves it.
   const proposed = openAimAsk(state, o.now);
-  if (proposed?.topic) {
+  if (proposed?.topic && proposed.topic !== NO_SPEND) {
     const answer = answerOf(raw, o.answer ?? null, true);
     if (answer) {
       delete state.flags.noticedAimAsk;
@@ -322,6 +361,15 @@ export function noticingTurn(state: UserState, raw: string, o: NoticingTurnInput
   const aim = aimTurn(state, raw, o);
   if (aim) return aim;
   if (!noticedAsked(raw)) return null;
+  // The week's update went as "it's ready, tap the button" (WhatsApp outside the 24-hour window): their tap, or their next "my
+  // habits", gets the update that was waiting, worked out again now. Nothing left to say by now: the list, as for any "my habits".
+  if (state.flags.noticedOwed) {
+    const owed = state.flags.noticedOwed;
+    delete state.flags.noticedOwed;
+    const age = o.now.getTime() - Date.parse(owed.at);
+    const due = Number.isFinite(age) && age >= 0 && age <= NOTICED_OWED_MS ? updateFor(state, o.snap, o.snap.today, o.now) : null;
+    if (due) { due.done(); return { reply: due.text, namesPayments: true }; }
+  }
   const all = noticesFor(state, o.snap);
   const notices = sureOf(all).slice(0, NOTICED_LIST_MAX);
   // One Stash is not sure about, not asked in the last weeks: asked at the end of the list (or by itself when there is no list).
@@ -358,26 +406,25 @@ export interface NoticedDue {
   asks: boolean;
   /** The message is about to go: the notice is marked told, and this week has had its one. */
   done: () => void;
+  /**
+   * WhatsApp outside the 24-hour window: may "your update is ready" go as its template? Not while an earlier one is still waiting
+   * for a tap (a person who does not open them is not sent one a week for ever: each costs money).
+   */
+  mayTemplate: boolean;
+  /** The template went in place of the text: this week has had its one, and the update itself waits for their tap. Nothing is marked told. */
+  templateDone: () => void;
 }
 
+/** An update that went as its template waits this long for a tap; after that "my habits" is the list again. */
+export const NOTICED_OWED_MS = 7 * 24 * 60 * 60 * 1000;
+
 /**
- * What to send by itself today, or null: the switch is on, they want these texts, it is Wednesday to Saturday, this week has not had
- * one, they joined a few days ago, and there is something to say:
- *  - how each habit they want to change went over the last 7 days (once it has been set that long);
- *  - one notice not said in the last weeks: as a fact when Stash is sure, as a question when it is not.
- * Not in private mode (a shop and an amount are not put in a message that arrives by itself), and not while the bank cannot be read. The scheduler decides whether the day
- * has room (the daily rule).
+ * This week's update as of `day`, whatever the weekday: how each habit they want to change went over the last 7 days (once it has been
+ * set that long), and one notice not said in the last weeks. Null with nothing to say, in private mode, or while the bank cannot be read.
  */
-export function noticedDue(state: UserState, snap: Snapshot, day: IsoDay, at: Date = new Date(`${day}T12:00:00Z`)): NoticedDue | null {
-  if (!noticingOn() || !wants(state, 'noticed') || privateModeOn(state)) return null;
-  // (A bank that has not been read lately: "nothing on takeaways this week" would be a guess, and so would any habit.)
-  if (!bankReadable(state, snap, day)) return null;
-  const wd = weekdayOf(day);
-  if (wd < NOTICED_FROM_WEEKDAY || wd > NOTICED_TO_WEEKDAY) return null;
+function updateFor(state: UserState, snap: Snapshot, day: IsoDay, at: Date): Pick<NoticedDue, 'notice' | 'text' | 'asks' | 'done'> | null {
+  if (privateModeOn(state) || !bankReadable(state, snap, day)) return null;
   const week = weekStartOf(day);
-  if (state.flags.noticedWeek === week) return null;
-  const joined = toLocalIsoDay(new Date(state.profile.joinedAt), timeZoneFor(state.profile));
-  if (!(joined <= addDays(day, -NOTICED_AFTER_JOIN_DAYS))) return null;
   const aims = aimsOf(state).filter((a) => diffDays(a.since, day) >= 7);
   const aimsText = aims.length > 0 ? copy.aimsList(aims.map((a) => copy.aimLine(said(a), aimNow(snap.analysis, a, day)))) : '';
   const told = state.flags.noticedTold ?? [];
@@ -398,12 +445,56 @@ export function noticedDue(state: UserState, snap: Snapshot, day: IsoDay, at: Da
     asks: !!notice && isUnsure(notice),
     done: () => {
       state.flags.noticedWeek = week;
+      delete state.flags.noticedOwed;
       if (!notice) return;
       state.flags.noticedTold = markTold(state.flags.noticedTold, [notice], day);
       state.flags.noticedSent = (state.flags.noticedSent ?? 0) + 1;
       state.flags.noticedAsk = { key: notice.key, at: at.toISOString() as IsoTime, asked: isUnsure(notice) };
     },
   };
+}
+
+/**
+ * What to send by itself today, or null: the switch is on, they want these texts, it is Wednesday to Saturday, this week has not had
+ * one, they joined a few days ago, and there is something to say:
+ *  - how each habit they want to change went over the last 7 days (once it has been set that long);
+ *  - one notice not said in the last weeks: as a fact when Stash is sure, as a question when it is not.
+ * Not in private mode (a shop and an amount are not put in a message that arrives by itself), and not while the bank cannot be read. The scheduler decides whether the day
+ * has room (the daily rule).
+ */
+export function noticedDue(state: UserState, snap: Snapshot, day: IsoDay, at: Date = new Date(`${day}T12:00:00Z`)): NoticedDue | null {
+  if (!noticingOn() || !wants(state, 'noticed') || privateModeOn(state)) return null;
+  // (A bank that has not been read lately: "nothing on takeaways this week" would be a guess, and so would any habit.)
+  if (!bankReadable(state, snap, day)) return null;
+  const wd = weekdayOf(day);
+  if (wd < NOTICED_FROM_WEEKDAY || wd > NOTICED_TO_WEEKDAY) return null;
+  const week = weekStartOf(day);
+  if (state.flags.noticedWeek === week) return null;
+  const joined = toLocalIsoDay(new Date(state.profile.joinedAt), timeZoneFor(state.profile));
+  if (!(joined <= addDays(day, -NOTICED_AFTER_JOIN_DAYS))) return null;
+  const due = updateFor(state, snap, day, at);
+  if (!due) return null;
+  return {
+    ...due,
+    mayTemplate: !state.flags.noticedOwed,
+    templateDone: () => { state.flags.noticedWeek = week; state.flags.noticedOwed = { at: at.toISOString() as IsoTime }; },
+  };
+}
+
+/**
+ * Monday's line for the week message (scheduler.ts weekStart), or null: a habit Stash is sure of that usually comes round this week
+ * (brain/noticing.ts habitDueIn). The scheduler records the week it was said in (flags.noticedDueWeek). Not for one they are working on (its own count says how it is going, and "this is a week you get a
+ * takeaway" beside "no more takeaways" would read as a push), not in private mode (the line names what they spend on), not while the
+ * bank cannot be read, and not when they turned the habit texts off.
+ */
+export function habitDueLine(state: UserState, snap: Snapshot, day: IsoDay): string | null {
+  if (!noticingOn() || !wants(state, 'noticed') || privateModeOn(state) || !bankReadable(state, snap, day)) return null;
+  const week = weekStartOf(day);
+  // (Never two Mondays running: with a few habits something is due most weeks, and a line every week stops being read.)
+  if (state.flags.noticedDueWeek !== undefined && diffDays(state.flags.noticedDueWeek, week) < 14) return null;
+  const aimed = new Set(aimsOf(state).map((a) => a.topic));
+  const due = habitDueIn(sureOf(noticesFor(state, snap)).filter((n) => !aimed.has(noticeSubject(n))), week, addDays(week, 6), state.profile.currency ?? 'GBP');
+  return due ? copy.dueThisWeek(due) : null;
 }
 
 export interface HabitFacts {

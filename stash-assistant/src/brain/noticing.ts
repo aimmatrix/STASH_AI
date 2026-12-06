@@ -98,6 +98,8 @@ interface Base {
 }
 export type Notice = Base & (
   | { kind: 'rhythm'; subject: Subject; every: Every; times: number; typical: Pence; monthly: Pence; yearly: Pence; mostly?: string;
+      /** The day of the last visit and the days from one visit to the next: when the next one is due (habitDueIn). */
+      lastDay: IsoDay; stepDays: number;
       /** Stash is not sure this is a habit: it is asked, never said as a fact (RHYTHM_MAYBE_RATIO). */
       unsure?: true }
   | { kind: 'small'; subject: Subject; count: number; total: Pence; yearly: Pence; mostly?: string }
@@ -127,6 +129,12 @@ const whole = (p: number): Pence => Math.floor(p / 100) * 100;
 const TAKEAWAY = /\b(?:deliveroo|uber\W*eats|just\W*eat|doordash|grubhub|bolt\W*food|foodhub|domino'?s?|papa\W*john'?s?|pizza\W*hut|take\W?aways?|kebabs?|chippy)\b/i;
 const COFFEE = /\b(?:starbucks|costa|caff[eè]\W*nero|coffee|caf[eé]s?|caffe|espresso|black\W*sheep)\b/i;
 const TAXI = /\b(?:uber|bolt|lyft|free\W*now|addison\W*lee|taxis?|cabs?|minicabs?)\b/i;
+/**
+ * A place to eat by its own name, for a payment the bank gave no kind (a restaurant the merchant library has not met). FAIL-SAFE: only
+ * words that are on a restaurant's sign and nothing else's, and only when no kind was set: a "Kitchen" the bank filed under Shopping
+ * sells kitchens.
+ */
+const EATERY = /\b(?:restaurants?|ristorante|trattoria|osteria|pizzeria|brasserie|bistro|steakhouse|tandoori|sushi|ramen|noodles?|dim\W*sum|tapas|taqueria|cantina|gastropub|bar (?:and|&) grill|grill house|chop\W*house|curry house|burger(?:s| bar| joint)|fish (?:and|&) chips)\b/i;
 
 /** The kind of everyday spending a payment is, or null (fuel and anything this file has no word for). */
 export function topicOf(t: Txn): NoticeTopic | null {
@@ -139,6 +147,7 @@ export function topicOf(t: Txn): NoticeTopic | null {
   if (t.category === 'Transport') return TAXI.test(text) ? 'taxis' : null;
   if (t.category === 'Entertainment') return 'entertainment';
   if (t.category === 'Shopping') return 'shopping';
+  if ((t.category === undefined || t.category === 'Other') && EATERY.test(text)) return 'meal_out';
   return null;
 }
 
@@ -189,7 +198,7 @@ function visitsOf(pays: readonly Pay[], floor: Pence): Visit[] {
     .sort((a, b) => a.day.localeCompare(b.day));
 }
 
-interface RhythmFound { every: Every; times: number; typical: Pence; monthly: Pence; mostly?: string; unsure?: true }
+interface RhythmFound { every: Every; times: number; typical: Pence; monthly: Pence; mostly?: string; unsure?: true; lastDay: IsoDay; stepDays: number }
 
 /**
  * The rhythm of a list of visits, or null: enough of them, evenly enough apart, still going, and worth saying. `maybe`: one that falls
@@ -229,7 +238,10 @@ function rhythmOf(visits: readonly Visit[], o: { last: IsoDay; covered: number; 
   const byShop = new Map<string, number>();
   for (const v of visits) if (v.shopKey) byShop.set(v.shopKey, (byShop.get(v.shopKey) ?? 0) + 1);
   const top = [...byShop.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
-  return { every: said, times: visits.length, typical, monthly, ...(top && top[1] >= visits.length * MOSTLY_SHARE ? { mostly: shopLabel(top[0]) } : {}), ...(sure ? {} : { unsure: true as const }) };
+  return {
+    every: said, times: visits.length, typical, monthly, lastDay: visits[n - 1].day, stepDays: Math.round(step),
+    ...(top && top[1] >= visits.length * MOSTLY_SHARE ? { mostly: shopLabel(top[0]) } : {}), ...(sure ? {} : { unsure: true as const }),
+  };
 }
 
 const RHYTHM_TOPICS: readonly NoticeTopic[] = ['meal_out', 'takeaway', 'taxis', 'entertainment'];
@@ -504,6 +516,42 @@ export function shopsPaid(a: Analysis, from: IsoDay, to: IsoDay): Map<string, nu
   const out = new Map<string, number>();
   for (const p of paysOf(a, obligationTxnIds(a))) if (p.shopKey && p.day >= from && p.day <= to) out.set(p.shopKey, (out.get(p.shopKey) ?? 0) + 1);
   return out;
+}
+
+/** The days from `from` to `to` (both counted) with an everyday card payment on them. */
+export function spendDays(a: Analysis, from: IsoDay, to: IsoDay): Set<IsoDay> {
+  return new Set(paysOf(a, obligationTxnIds(a)).filter((p) => p.day >= from && p.day <= to).map((p) => p.day));
+}
+
+/** The first day any payment is known from (nothing before it can be counted), or null with no payments. */
+export function firstDayOf(a: Analysis): IsoDay | null {
+  return a.txns.length === 0 ? null : a.txns.reduce((d, t) => (t.date < d ? t.date : d), a.txns[0].date);
+}
+
+/**
+ * A habit is "due this week" only when it comes round every two weeks or less often: one that happens every week (or three times a
+ * month) is due nearly every week, which is not news on a Monday.
+ */
+const DUE_EVERY: ReadonlySet<Every> = new Set<Every>(['fortnightly', 'three_weekly', 'monthly']);
+/** Its usual visit must cost at least this many times a meal out's least (NOTICE_THRESHOLDS.meal_min) to be worth a line: £20. */
+export const DUE_MIN_MEALS = 2;
+
+/**
+ * The habit that usually comes round between `from` and `to` (a week, Monday to Sunday): a rhythm Stash is SURE of, every two weeks or
+ * less often, costing enough to matter to the week, whose next visit (the last one plus its usual gap) falls in those days. The
+ * costliest when there are several; null when none.
+ * FAIL-SAFE: a habit already running late (its next visit was due before the week) is not said: it may have stopped, and a habit due
+ * last Sunday would otherwise be "this week's" two Mondays running. (Sample people, 6 Dec 2026: "a week you spend at Superdrug,
+ * around £8" and the same habit on back-to-back Mondays.)
+ */
+export function habitDueIn(notices: readonly Notice[], from: IsoDay, to: IsoDay, currency: CurrencyCode): Extract<Notice, { kind: 'rhythm' }> | null {
+  const min = NOTICE_THRESHOLDS.meal_min[currency] * DUE_MIN_MEALS;
+  for (const n of notices) {
+    if (n.kind !== 'rhythm' || n.unsure || !DUE_EVERY.has(n.every) || n.typical < min) continue;
+    const next = addDays(n.lastDay, n.stepDays);
+    if (next >= from && next <= to) return n;
+  }
+  return null;
 }
 
 /** What a notice is about, as one word a person can switch off ("stop telling me about coffee"): a kind of spending, a shop, or the notice's own kind. */

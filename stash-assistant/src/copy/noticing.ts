@@ -4,6 +4,7 @@
 import type { ChargeType, Every, Notice, NoticeTopic, Subject } from '../brain/noticing';
 import type { Pence } from '../types';
 import { SMALL_WINDOW_DAYS } from '../brain/noticing';
+import { NO_SPEND } from '../brain/aims';
 import { formatExact, sym } from '../money';
 import { listBlock, money, paragraphs } from './format';
 
@@ -100,6 +101,16 @@ function soWhat(n: Notice, goal?: string): string {
   }
 }
 
+/**
+ * Monday's line, in the week message: a habit that usually comes round this week (brain/noticing.ts habitDueIn), so the week's amount
+ * is read with it in mind. A fact about their own pattern, never a nudge to spend or not to. No '?'.
+ */
+export function dueThisWeek(n: Extract<Notice, { kind: 'rhythm' }>): string {
+  const what = isShop(n.subject) ? `spend at ${n.subject.shop}`
+    : n.subject.id === 'meal_out' ? 'eat out' : n.subject.id === 'takeaway' ? 'get a takeaway' : n.subject.id === 'taxis' ? 'take a taxi' : `spend on ${TOPIC_SAID[n.subject.id]}`;
+  return `Going by your usual pattern, this is a week you ${what}, around ${money(n.typical)}.`;
+}
+
 /** Said under the first notices a person gets: where the rest are, and how to stop these. */
 export const HOW_TO = 'Text "my habits" to see what else I\'ve spotted, or "stop the habit texts" if you\'d rather not get these.';
 
@@ -146,11 +157,17 @@ export interface AimSaid {
 /** What an aim is set against right now: `days` since it was set (7 at most) with what went on it in them. `stale`: the bank has not been read lately, so nothing can be counted. */
 export interface AimNow { days: number; total: Pence; times: number; stale?: boolean }
 
-const aimName = (a: AimSaid): string => a.shop ?? TOPIC_SAID[a.topic as NoticeTopic];
+const NO_SPEND_NAME = 'no-spend days';
+const aimName = (a: AimSaid): string => (a.topic === NO_SPEND ? NO_SPEND_NAME : a.shop ?? TOPIC_SAID[a.topic as NoticeTopic]);
+/** "2 no-spend days a week", "1 no-spend day a week". */
+const noSpendAim = (n: number): string => `${n} no-spend ${n === 1 ? 'day' : 'days'} a week`;
+/** What a no-spend day is, said once when the aim is set: so a day with a bill going out still counts. */
+export const NO_SPEND_MEANS = "That's a day with no card payments (bills don't count).";
 /** A limit is said as they gave it: pence are kept when they named them. */
 const limitWords = (t: NonNullable<AimSaid['target']>): string => (t.amount !== undefined ? `${t.amount % 100 === 0 ? money(t.amount) : formatExact(t.amount)} a week` : `${t.times} a week`);
 /** "fewer takeaways", "less at Amazon", "takeaways, 1 a week at most". */
 function aimPhrase(a: AimSaid): string {
+  if (a.topic === NO_SPEND) return noSpendAim(a.target?.times ?? 1);
   if (a.target) return `${aimName(a)}, ${limitWords(a.target)} at most`;
   if (a.shop) return a.mode === 'stop' ? `nothing at ${a.shop}` : `less at ${a.shop}`;
   return AIM_SAID[a.topic as NoticeTopic][a.mode];
@@ -159,6 +176,10 @@ function aimPhrase(a: AimSaid): string {
 /** "Got it: fewer takeaways." with what it has been costing, so the aim starts from their own figure. */
 export function aimSet(a: AimSaid): string {
   const head = `Got it: ${aimPhrase(a)}.`;
+  if (a.topic === NO_SPEND) {
+    const before = a.usualTimes < 0 ? '' : a.usualTimes === 0 ? ' Lately most of your weeks have had none.' : ` Lately you've had about ${a.usualTimes} a week.`;
+    return `${head} ${NO_SPEND_MEANS}${before} I'll tell you each week how it's going. Text "my aims" to see it any time.`;
+  }
   if (a.usualWeek <= 0) return `${head} I've not seen much spending on ${aimName(a)} in the last 8 weeks, so you're starting from a good place. I'll tell you each week how it's going.`;
   return `${head} Over the last 8 weeks ${aimName(a)} came to about ${money(a.usualWeek)} a week (${times(a.usualTimes)} in all). I'll tell you each week how it's going. Text "my aims" to see it any time.`;
 }
@@ -167,6 +188,14 @@ export function aimSet(a: AimSaid): string {
 export function aimLine(a: AimSaid, now: AimNow): string {
   const name = cap(aimName(a));
   if (now.stale) return `${name}: I've not seen any new payments from your bank lately, so I can't count this yet.`;
+  if (a.topic === NO_SPEND) {
+    // (At LEAST this many: a week that fell short is only its figures, as with a limit that went over.)
+    const want = a.target?.times ?? 1;
+    const aim = `Your aim is ${want} a week`;
+    if (now.days <= 0) return `${name}: you set this today. ${aim}.`;
+    const span = now.days >= 7 ? 'the last 7 days' : now.days === 1 ? 'since yesterday' : `the last ${now.days} days`;
+    return `${name}, ${span}: ${now.times}. ${aim}${now.times >= want ? (now.days >= 7 ? ', so you made it' : ', so you\'re there already') : ''}.`;
+  }
   const usual = a.usualWeek > 0 ? ` Before, it was about ${money(a.usualWeek)} a week` : '';
   if (now.days <= 0) return `${name}: you set this today.${a.target ? ` Your limit is ${limitWords(a.target)}.` : usual ? `${usual}.` : ''}`;
   const span = now.days >= 7 ? 'the last 7 days' : now.days === 1 ? 'since yesterday' : `the last ${now.days} days`;
@@ -186,6 +215,7 @@ export function aimChanged(a: AimSaid, now: AimNow): string {
   const head = `Got it: ${aimPhrase(a)}.`;
   if (now.stale || now.days <= 0) return head;
   const span = now.days >= 7 ? 'the last 7 days' : now.days === 1 ? 'since yesterday' : `the last ${now.days} days`;
+  if (a.topic === NO_SPEND) return `${head} So far, ${span}: ${now.times}.`;
   return `${head} So far, ${span}: ${now.times === 0 ? 'nothing' : `${money(now.total)} (${times(now.times)})`}.`;
 }
 
@@ -194,7 +224,7 @@ export function aimsList(lines: readonly string[]): string {
   return lines.length === 1 ? lines[0] : listBlock(AIMS_HEADING, lines);
 }
 /** "my aims" with none set. */
-export const AIMS_NONE = 'You\'ve not told me one yet. Tell me what you\'d like to change, like "I want fewer takeaways" or "one takeaway a week".';
+export const AIMS_NONE = 'You\'ve not told me one yet. Tell me what you\'d like to change, like "I want fewer takeaways", "one takeaway a week" or "2 no-spend days a week".';
 /** A fourth aim: three at once is plenty. */
 export function aimsFull(n: number): string {
   return `You've got ${n} on the go, which is plenty to work on at once. Text "drop" and one of them to swap, like "drop takeaways".`;
@@ -210,7 +240,7 @@ export const WHICH_MARK = 'Which spending would you like to change?';
 export function aimWhich(seen: readonly { topic: NoticeTopic; monthly: Pence }[]): string {
   const from = seen.length === 0 ? ''
     : ` Your biggest regular ${seen.length === 1 ? 'one is' : 'ones are'} ${seen.map((x) => `${TOPIC_SAID[x.topic]} (about ${money(x.monthly)} a month)`).join(' and ')}.`;
-  return `${WHICH_MARK}${from} I can keep count of takeaways, eating out, coffee, taxis, shopping, entertainment or groceries, or one shop you name. Tell me like "fewer takeaways".`;
+  return `${WHICH_MARK}${from} I can keep count of takeaways, eating out, coffee, taxis, shopping, entertainment or groceries, one shop you name, or no-spend days. Tell me like "fewer takeaways".`;
 }
 /** A habit they want to START that Stash can only see as less of something ("I want to cook at home more"): proposed and asked, never assumed. */
 export const PROPOSE_MARK = 'Shall I keep count of that?';
@@ -218,6 +248,9 @@ export function aimPropose(topic: NoticeTopic): string {
   return `Good plan. The way that shows up in your money is ${AIM_SAID[topic].less}. ${PROPOSE_MARK}`;
 }
 export const PROPOSE_NO = 'No problem. If there\'s some spending you\'d like me to keep count of, tell me, like "fewer takeaways".';
+/** "I want more no-spend days": how many a week is asked, never guessed (also how a number by itself is known to be the answer). */
+export const NO_SPEND_MARK = 'How many no-spend days a week would you like to aim for?';
+export const NO_SPEND_ASK = `${NO_SPEND_MARK} ${NO_SPEND_MEANS} Tell me a number, like "2".`;
 /** A limit whose number could be pounds or a count ("limit coffee to 10 a week"): asked, never guessed. The answer is the whole sentence again. */
 export function limitUnclear(a: { topic?: NoticeTopic; shop?: string }, n: number): string {
   const name = a.shop ?? TOPIC_SAID[a.topic as NoticeTopic];
